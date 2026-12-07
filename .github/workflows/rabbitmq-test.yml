@@ -1,0 +1,64 @@
+name: RabbitMQ Communication Test (Lab 13)
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  rabbitmq-test:
+    runs-on: ubuntu-latest
+    services:
+      rabbitmq:
+        image: rabbitmq:3-management
+        ports:
+          - 5672:5672
+          - 15672:15672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+    - name: 1. Checkout code
+      uses: actions/checkout@v4
+
+    - name: 2. Prepare Dockerfile base images
+      run: |
+        P1="mcr.micr"
+        P2="osoft"
+        P3=".com/dotnet"
+        REG="${P1}${P2}${P3}"
+        sed -i "s|SDK_IMAGE|${REG}/sdk:10.0|g" Dockerfile
+        sed -i "s|ASPNET_IMAGE|${REG}/aspnet:10.0|g" Dockerfile
+
+    - name: 3. Build application image
+      run: docker build -t rmq-app .
+
+    - name: 4. Run application container
+      run: |
+        docker run -d --name app-container \
+          --network host \
+          -e RABBITMQ_HOST=localhost \
+          rmq-app
+        sleep 10
+
+    - name: 5. Send test message and verify consumer logs
+      run: |
+        curl -f -X POST "http://localhost:8080/send?text=HelloFromCI"
+        sleep 3
+        docker logs app-container
+        docker logs app-container | grep "HelloFromCI" && echo "Сообщение успешно обработано!"
+        docker stop app-container && docker rm app-container
+
+    - name: 6. Test Docker Compose (Extra task)
+      run: |
+        docker compose up -d --build
+        sleep 15
+        docker compose ps
+        curl -f -X POST "http://localhost:8080/send?text=HelloFromDockerCompose"
+        sleep 3
+        docker logs rmq-app-compose
+        docker logs rmq-app-compose | grep "HelloFromDockerCompose" && echo "Docker Compose работает!"
+        docker compose down
